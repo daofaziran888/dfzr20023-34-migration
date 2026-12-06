@@ -44,9 +44,29 @@ class BaseModuleService:
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         return store.find(self.MODULE, entry_id)
 
-    def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
-        with store.edit(self.MODULE):
-            return self._create_entry(values)
+    def create_entry(
+        self,
+        values: dict[str, Any],
+        request_key: str | None = None,
+    ) -> tuple[dict[str, Any] | None, list[str], bool]:
+        """登记一条业务记录。
+
+        返回 ``(entry, errors, duplicated)``。``request_key`` 命中时直接回放
+        首次回执，不会再走一次领域逻辑，因此重复提交不会重复扣减库存。
+        """
+        with store.edit(self.MODULE) as db:
+            if request_key:
+                cached = store.idempotency_get(db, request_key)
+                if cached is not None:
+                    return cached.get("entry"), cached.get("errors", []), True
+            entry, errors = self._create_entry(values)
+            if request_key:
+                store.idempotency_put(
+                    db, request_key, self.MODULE,
+                    entry.get("id") if entry else None,
+                    {"entry": entry, "errors": errors},
+                )
+            return entry, errors, False
 
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [

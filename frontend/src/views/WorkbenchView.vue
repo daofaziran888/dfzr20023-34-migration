@@ -9,8 +9,14 @@
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
+        <button v-if="metricCapable" class="btn" data-testid="open-metric" type="button" @click="openMetric">
+          新计量录入（公斤）
+        </button>
         <button class="btn" data-testid="export" type="button" @click="exportRows">
           导出{{ meta.name }}清单
+        </button>
+        <button v-if="metricCapable" class="btn ghost" data-testid="export-metric" type="button" @click="exportMetricRows">
+          计量版导出（含公斤列）
         </button>
       </div>
     </header>
@@ -95,6 +101,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import {
   createEntry,
@@ -103,10 +110,15 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import { downloadMetricExport } from '@/api/measurement-service'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
+const router = useRouter()
 const meta = moduleMeta(props.moduleKey)
+const metricCapable = computed(() =>
+  ['feed_purchase', 'feed_log'].includes(props.moduleKey),
+)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
@@ -141,6 +153,19 @@ async function exportRows() {
     await downloadEntries(meta.key, filters.value)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '导出失败'
+  }
+}
+
+function openMetric() {
+  void router.push(`/${props.moduleKey}/metric`)
+}
+
+async function exportMetricRows() {
+  errorMessage.value = ''
+  try {
+    await downloadMetricExport(meta.key)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '计量版导出失败'
   }
 }
 

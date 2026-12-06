@@ -73,6 +73,57 @@ def export_entries(
     )
 
 
+# \u8d70\u91cd\u91cf\u534f\u8bae\u7684\u6a21\u5757\u53ca\u5176\u91cd\u91cf\u5b57\u6bb5\uff0c\u8ba1\u91cf\u7248\u5bfc\u51fa\u5728\u539f\u5217\u4e4b\u5916\u5e76\u5217\u516c\u65a4\u5217\uff0c\u4e0d\u66ff\u6362\u539f\u5217\u3002
+_MEASURE_MODULES = {"feed_purchase": "\u6570\u91cf", "feed_log": "\u6295\u5582\u91cf"}
+
+
+@router.get("/{module}/export/metric")
+def export_metric_entries(
+    module: str,
+    request: Request,
+    keyword: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+) -> StreamingResponse:
+    """\u8ba1\u91cf\u7248\u5bfc\u51fa\uff1a\u539f\u8f93\u5165\u5217\u4e0e\u516c\u65a4\u5217\u5e76\u5217\uff0c\u8868\u5934\u6ce8\u660e\u53e3\u5f84\uff0c\u6570\u5b57\u4e0d\u6084\u7136\u53d8\u4e49\u3002"""
+    service = require_service(module)
+    if module not in _MEASURE_MODULES:
+        raise HTTPException(status_code=404, detail=f"{module} \u672a\u542f\u7528\u91cd\u91cf\u8ba1\u91cf\u534f\u8bae")
+    weight_field = _MEASURE_MODULES[module]
+    filters = {
+        key: value.strip()
+        for key, value in request.query_params.items()
+        if key in service.LIST_FIELDS and value.strip()
+    }
+    items, _ = service.list_entries(
+        filters=filters, keyword=keyword, status=status, page=1, size=1_000_000)
+    output = io.StringIO()
+    output.write("\ufeff")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow([
+        f"# \u8ba1\u91cf\u7248\u5bfc\u51fa\uff1a\u300c{weight_field}\u300d\u4e3a\u539f\u59cb\u8f93\u5165\uff0c"
+        f"\u300c{weight_field}(kg)\u300d\u4e3a\u7edf\u4e00\u516c\u65a4\u53e3\u5f84\uff0c\u4e24\u5217\u5e76\u5b58\u4e0d\u5f97\u4e92\u76f8\u66ff\u6362"
+    ])
+    headers = ["id", *service.LIST_FIELDS,
+               f"{weight_field}(kg)", f"{weight_field}_unit",
+               f"{weight_field}_source", "status"]
+    writer.writerow(headers)
+    for item in items:
+        row = [item.get("id"), *(item.get(field, "") for field in service.LIST_FIELDS),
+               item.get(f"{weight_field}_kg", ""),
+               item.get(f"{weight_field}_unit", ""),
+               item.get(f"{weight_field}_source", ""),
+               item.get("status", "")]
+        writer.writerow([
+            "'" + str(value) if str(value or "").startswith(("=", "+", "-", "@")) else value
+            for value in row
+        ])
+    return StreamingResponse(
+        iter([output.getvalue()]), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition":
+                 f'attachment; filename="{module}_metric.csv"'},
+    )
+
+
 @router.get("/{module}/{entry_id}", response_model=dict)
 def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     service = require_service(module)
@@ -83,12 +134,19 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
 
 
 @router.post("/{module}", response_model=ActionResult)
-def create_entry(module: str, payload: EntryPayload) -> ActionResult:
+def create_entry(module: str, payload: EntryPayload, request: Request) -> ActionResult:
     service = require_service(module)
-    entry, missing = service.create_entry(payload.values)
-    if missing:
-        return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
-    return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
+    # 幂等键优先取请求头，兼容旧客户端放在请求体里的写法。
+    request_key = request.headers.get("X-Idempotency-Key") or payload.request_key
+    entry, errors, duplicated = service.create_entry(payload.values, request_key)
+    if errors:
+        prefix = "重复提交已拦截：" if duplicated else ""
+        return ActionResult(
+            ok=False, duplicated=duplicated,
+            message=f"{prefix}{'、'.join(errors)}", entry=entry,
+        )
+    message = "重复提交命中首次回执，未重复扣减" if duplicated else f"{service.ENTITY}已登记"
+    return ActionResult(ok=True, message=message, entry=entry, duplicated=duplicated)
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)

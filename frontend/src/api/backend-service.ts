@@ -27,8 +27,14 @@ export async function createEntry(
   key: string,
   values: Record<string, string>,
 ): Promise<ActionResult> {
+  // 每次登记生成幂等键：网络重试或用户重复点击时后端回放首次回执，不重复扣减。
+  const idempotencyKey =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `entry-${Date.now()}-${Math.random().toString(16).slice(2)}`
   const response = await request(`/api/${key}`, {
     method: 'POST',
+    headers: { 'X-Idempotency-Key': idempotencyKey },
     body: JSON.stringify({ values }),
   })
   return await response.json()

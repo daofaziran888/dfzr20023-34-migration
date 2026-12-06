@@ -3,8 +3,11 @@ from __future__ import annotations
 
 from app.routers import resource
 from app.routers import cross_module
+from app.routers import measurement
 
-ROUTERS = [resource, cross_module]
+# measurement 含 /api/measurement/... 固定路径，必须排在通配的资源路由之前，
+# 否则会被 /api/{module}/{entry_id} 抢先匹配。
+ROUTERS = [measurement, resource, cross_module]
 
 # Export resource router for backward compatibility
 router = resource.router

@@ -6,6 +6,7 @@
         <RouterLink v-for="item in navItems" :key="item.path" :to="item.path" class="nav-item">
           {{ item.label }}
         </RouterLink>
+        <RouterLink to="/measurement" class="nav-item">计量迁移对账</RouterLink>
       </nav>
     </aside>
     <main class="app-main">
